@@ -1,0 +1,5 @@
+*.zip
+*_backup*
+.git
+.github
+CARA_DOWNLOAD_APK.md
