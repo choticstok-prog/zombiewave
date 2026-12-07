@@ -4575,70 +4575,108 @@ const FSHADER = `
       return;
     }
 
-    // MEDIUM / ULTRA / MAX: Distance-Filtered High-Definition Surface Detail & Analytical Bump Normal
-    if (uQualityLevel >= 1.0 && distToCam < 38.0) {
-      float detailFade = 1.0 - smoothstep(16.0, 38.0, distToCam);
+    // MEDIUM / ULTRA / MAX: Material-Aware Procedural Surface Textures & Analytical Bump Normal
+    bool isMetalSurface = (abs(baseCol.r - baseCol.b) < 0.08 && baseCol.r < 0.55) || (baseCol.r > 0.72 && baseCol.g > 0.65 && baseCol.b < 0.35);
+    if (uQualityLevel >= 1.0 && distToCam < 44.0) {
+      float detailFade = 1.0 - smoothstep(18.0, 44.0, distToCam);
       float nVal = noise3(vWorldPos * 4.5);
       float microWave = sin(vWorldPos.x * 16.0 + vWorldPos.z * 11.0) * cos(vWorldPos.y * 16.0 - vWorldPos.x * 9.0) * 0.5 + 0.5;
-      float rawDetail = mix(0.91, 1.07, nVal * 0.72 + microWave * 0.28);
+      float rawDetail = mix(0.92, 1.06, nVal * 0.70 + microWave * 0.30);
+      float bumpExtra = 0.0;
 
-      // Concrete floor asphalt aggregate, expansion joints & weathering
-      if (vWorldPos.y < 0.05 && abs(N.y) > 0.8) {
+      // 1) Plaza Paving & Asphalt Aggregate (Ground plane)
+      if (vWorldPos.y < 0.06 && abs(N.y) > 0.8) {
         float tileEdgeX = abs(fract((vWorldPos.x + 2.0) * 0.25) - 0.5);
         float tileEdgeZ = abs(fract((vWorldPos.z + 2.0) * 0.25) - 0.5);
-        float seam = smoothstep(0.465, 0.495, max(tileEdgeX, tileEdgeZ));
+        float seam = smoothstep(0.468, 0.496, max(tileEdgeX, tileEdgeZ));
+        float bevel = smoothstep(0.42, 0.468, max(tileEdgeX, tileEdgeZ)) * (1.0 - seam);
+        float grit = sin(vWorldPos.x * 26.0 + nVal * 6.0) * cos(vWorldPos.z * 26.0 - nVal * 5.0) * 0.04;
         float dirtPatch = sin(vWorldPos.x * 0.55) * cos(vWorldPos.z * 0.55) * 0.5 + 0.5;
-        rawDetail *= (1.0 - seam * 0.26) * mix(0.92, 1.04, dirtPatch);
+        rawDetail *= (1.0 - seam * 0.28 + bevel * 0.05 + grit) * mix(0.92, 1.05, dirtPatch);
+      }
+      // 2) Staggered Brick & Masonry Texture (Terracotta/Brick walls like Clock Tower & houses)
+      else if (baseCol.r > baseCol.g * 1.45 && baseCol.r > 0.35 && baseCol.b < 0.32 && abs(N.y) < 0.55) {
+        float wallU = (abs(N.x) > abs(N.z)) ? vWorldPos.z : vWorldPos.x;
+        float row = floor(vWorldPos.y * 3.8);
+        float brickU = fract(wallU * 1.7 + mod(row, 2.0) * 0.5);
+        float brickV = fract(vWorldPos.y * 3.8);
+        float mortarU = smoothstep(0.05, 0.0, min(brickU, 1.0 - brickU));
+        float mortarV = smoothstep(0.07, 0.0, min(brickV, 1.0 - brickV));
+        float mortar = max(mortarU, mortarV);
+        float brickTone = fract(sin(floor(wallU * 1.7 + mod(row, 2.0) * 0.5) * 12.9898 + row * 78.233) * 43758.5453);
+        rawDetail = mix(mix(0.88, 1.12, brickTone), 0.72, mortar * 0.75);
+        bumpExtra = (0.5 - mortar) * 0.25;
+      }
+      // 3) Wood Grain & Bark Ridges (Brown trunks, crates, roofs)
+      else if (baseCol.r > baseCol.g * 1.15 && baseCol.g > baseCol.b * 1.1 && baseCol.r < 0.65) {
+        float grain = sin((vWorldPos.x + vWorldPos.z) * 28.0 + nVal * 7.0) * 0.5 + 0.5;
+        float plankSeam = smoothstep(0.05, 0.0, min(fract(vWorldPos.y * 2.5), 1.0 - fract(vWorldPos.y * 2.5)));
+        rawDetail = mix(0.86, 1.10, grain) * (1.0 - plankSeam * 0.22);
+        bumpExtra = (grain - 0.5) * 0.16;
+      }
+      // 4) Botanical Leaf Cluster Texture (Green foliage)
+      else if (baseCol.g > baseCol.r * 1.25 && baseCol.g > baseCol.b * 1.15) {
+        float leafCluster = sin(vWorldPos.x * 9.5 + vWorldPos.y * 7.0) * cos(vWorldPos.z * 9.5 - vWorldPos.y * 6.0) * 0.5 + 0.5;
+        float sunTip = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+        rawDetail = mix(0.84, 1.15, leafCluster * 0.65 + sunTip * 0.35);
+        bumpExtra = (leafCluster - 0.5) * 0.22;
+      }
+      // 5) Brushed & Corrugated Metal (Containers, armor, gun barrels, trims)
+      else if (isMetalSurface && !isFiery) {
+        float brushed = sin(vWorldPos.y * 42.0 + vWorldPos.x * 12.0) * 0.5 + 0.5;
+        float panelSeam = smoothstep(0.035, 0.0, min(fract(vWorldPos.x * 0.8), 1.0 - fract(vWorldPos.x * 0.8)));
+        rawDetail = mix(0.93, 1.08, brushed) * (1.0 - panelSeam * 0.14);
+        bumpExtra = (brushed - 0.5) * 0.10;
       }
 
-      // Analytical Normal Bump Perturbation on ULTRA & MAX (Zero extra noise3 calls, 100% tactile 3D relief)
-      if (uQualityLevel >= 2.0 && !isFiery && distToCam < 24.0) {
+      // Analytical Normal Bump Perturbation on ULTRA & MAX
+      if (uQualityLevel >= 2.0 && !isFiery && distToCam < 28.0) {
         vec3 wp14 = vWorldPos * 14.0;
         vec3 bump = vec3(
-          cos(wp14.x + wp14.z * 0.7) * (nVal - 0.45),
+          cos(wp14.x + wp14.z * 0.7) * (nVal - 0.45) + bumpExtra,
           sin(wp14.y - wp14.x * 0.6) * (nVal - 0.45),
-          cos(wp14.z + wp14.y * 0.7) * (nVal - 0.45)
+          cos(wp14.z + wp14.y * 0.7) * (nVal - 0.45) + bumpExtra
         );
-        float bumpStrength = ((uQualityLevel >= 3.0) ? 0.20 : 0.12) * detailFade;
+        float bumpStrength = ((uQualityLevel >= 3.0) ? 0.22 : 0.14) * detailFade;
         N = normalize(N + bump * bumpStrength);
       }
 
       baseCol *= mix(1.0, rawDetail, detailFade);
     }
 
-    // 1. Hemisphere Sky-to-Ground Ambient Lighting + Deep Ground Contact AO (ULTRA & MAX have deeper shadow contrast)
+    // 1. Hemisphere Sky-to-Ground Ambient Lighting + Deep Ground Contact AO
     float hemi = N.y * 0.5 + 0.5;
-    vec3 skyAmb = (uQualityLevel >= 2.0) ? vec3(0.36, 0.42, 0.52) : vec3(0.46, 0.52, 0.62);
-    vec3 gndAmb = (uQualityLevel >= 2.0) ? vec3(0.16, 0.15, 0.14) : vec3(0.24, 0.22, 0.20);
-    float aoMin = (uQualityLevel >= 3.0) ? 0.48 : ((uQualityLevel >= 2.0) ? 0.58 : 0.78);
+    vec3 skyAmb = (uQualityLevel >= 2.0) ? vec3(0.38, 0.45, 0.56) : vec3(0.46, 0.53, 0.64);
+    vec3 gndAmb = (uQualityLevel >= 2.0) ? vec3(0.17, 0.15, 0.14) : vec3(0.24, 0.22, 0.20);
+    float aoMin = (uQualityLevel >= 3.0) ? 0.50 : ((uQualityLevel >= 2.0) ? 0.60 : 0.78);
     float groundAO = clamp(vWorldPos.y * 0.48 + aoMin, aoMin, 1.0);
     vec3 ambient = mix(gndAmb, skyAmb, hemi) * baseCol * groundAO;
 
     // 2. Directional Sunlight & Self-Shadowing Contrast
     float nDotL = dot(N, L);
     float wrapDiff = (uQualityLevel >= 2.0)
-      ? max(0.0, (nDotL + 0.08) * 0.9259)
+      ? max(0.0, (nDotL + 0.10) * 0.909)
       : max(0.0, (nDotL + 0.22) * 0.8196);
 
     float selfShadow = 1.0;
     if (uQualityLevel >= 3.0) {
-      selfShadow = smoothstep(-0.35, 0.25, nDotL) * 0.45 + 0.55;
+      selfShadow = smoothstep(-0.35, 0.25, nDotL) * 0.44 + 0.56;
     } else if (uQualityLevel >= 2.0) {
-      selfShadow = smoothstep(-0.40, 0.20, nDotL) * 0.32 + 0.68;
+      selfShadow = smoothstep(-0.40, 0.20, nDotL) * 0.30 + 0.70;
     }
     ambient *= selfShadow;
 
-    // ULTRA & MAX: Dynamic drifting cloud shadows + tree canopy dappled shadow on arena floor
+    // ULTRA & MAX: Dynamic drifting cloud shadows + tree canopy dappled shadow
     float cloudShadow = 1.0;
     if (uQualityLevel >= 2.0 && vWorldPos.y < 6.0) {
       float cWave = sin(vWorldPos.x * 0.11 + uTime * 0.28) * cos(vWorldPos.z * 0.11 - uTime * 0.20);
-      float shadowMin = (uQualityLevel >= 3.0) ? 0.72 : 0.84;
+      float shadowMin = (uQualityLevel >= 3.0) ? 0.76 : 0.86;
       cloudShadow = mix(shadowMin, 1.0, cWave * 0.5 + 0.5);
     }
-    vec3 sunColor = (uQualityLevel >= 2.0) ? vec3(0.98, 0.93, 0.85) : vec3(0.96, 0.93, 0.88);
+    vec3 sunColor = (uQualityLevel >= 2.0) ? vec3(1.02, 0.95, 0.85) : vec3(0.98, 0.94, 0.88);
     vec3 diffuse = sunColor * baseCol * wrapDiff * cloudShadow;
 
-    // 3. Specular Highlights & Metallic Shader Reflections (Fast polynomial specular)
+    // 3. Specular Highlights & Metallic Shader Reflections
     vec3 specular = vec3(0.0);
     vec3 rimLight = vec3(0.0);
     if (uQualityLevel >= 1.0 && nDotL > 0.0) {
@@ -4649,22 +4687,21 @@ const FSHADER = `
       float s4 = s2 * s2;
       float s16 = s4 * s4;
       float spec = (uQualityLevel >= 2.0) ? (s16 * s16 * s4) : (s16 * s4);
-      float specStrength = (uQualityLevel >= 3.0) ? (0.32 + lum * 0.45) : (0.22 + lum * 0.30);
+      float specStrength = isMetalSurface ? 0.62 : ((uQualityLevel >= 3.0) ? (0.30 + lum * 0.40) : (0.20 + lum * 0.28));
       specular = vec3(1.0, 0.96, 0.86) * (spec * nDotL * specStrength);
     }
 
-    // ULTRA & MAX (Level >= 2): Subtle Fresnel Rim + Metallic Chrome/Gold Reflection
+    // ULTRA & MAX: Crisp Fresnel Rim + Metallic Chrome/Gold Reflection
     if (uQualityLevel >= 2.0) {
       float nv = 1.0 - max(dot(N, V), 0.0);
       float fresnel = nv * nv * nv;
-      rimLight = vec3(0.48, 0.60, 0.78) * (fresnel * 0.16 * hemi);
+      rimLight = vec3(0.55, 0.70, 0.90) * (fresnel * 0.22 * hemi);
 
-      bool isMetallic = (baseCol.r > 0.75 && baseCol.g > 0.70) || (abs(baseCol.r - baseCol.b) < 0.08 && baseCol.r < 0.35);
-      if (isMetallic) {
+      if (isMetalSurface && !isFiery) {
         vec3 R = reflect(-V, N);
         float skyRefl = clamp(R.y * 0.5 + 0.5, 0.0, 1.0);
-        vec3 envCol = mix(vec3(0.18, 0.17, 0.16), vec3(0.75, 0.82, 0.92), skyRefl);
-        rimLight += envCol * baseCol * 0.22;
+        vec3 envCol = mix(vec3(0.18, 0.17, 0.16), vec3(0.80, 0.86, 0.96), skyRefl);
+        rimLight += envCol * baseCol * 0.28;
       }
     }
 
@@ -5198,15 +5235,19 @@ function addStaticDiscShadowToMesh(cx, cz, rx, rz, y = 0.013) {
   }
 }
 
-// 3D Sky Sun & Volumetric Horizon Cloud Layer Mesh (Expanded for Wide Clock Tower Map)
+// 3D Sky Sun & Volumetric Horizon Cloud Layer Mesh (Soft Spherical Puff Clouds)
 const skyCloudMesh = new Mesh3D();
 {
-  skyCloudMesh.addSphere(42.0, 56.0, 34.0, 4.2, 4.2, 4.2, 8, 10, [0.98, 0.92, 0.74]);
-  const cCol = [0.90, 0.93, 0.97];
+  skyCloudMesh.addSphere(42.0, 56.0, 34.0, 4.4, 4.4, 4.4, 10, 12, [1.0, 0.94, 0.72]);
+  const cTop = [0.96, 0.97, 1.0];
+  const cMid = [0.89, 0.92, 0.97];
+  const cBot = [0.81, 0.86, 0.93];
   const addCloudGroup = (cx, cy, cz, s) => {
-    skyCloudMesh.addChamferBox(cx, cy, cz, 9.5 * s, 1.6 * s, 5.2 * s, cCol, 0.35);
-    skyCloudMesh.addChamferBox(cx - 3.2 * s, cy - 0.3 * s, cz + 0.8 * s, 6.2 * s, 1.3 * s, 4.2 * s, [0.82, 0.86, 0.92], 0.35);
-    skyCloudMesh.addChamferBox(cx + 3.4 * s, cy - 0.2 * s, cz - 0.7 * s, 5.8 * s, 1.4 * s, 4.0 * s, [0.85, 0.89, 0.95], 0.35);
+    skyCloudMesh.addSphere(cx, cy + 0.4 * s, cz, 3.2 * s, 2.2 * s, 2.6 * s, 6, 8, cTop);
+    skyCloudMesh.addSphere(cx - 2.9 * s, cy - 0.1 * s, cz + 0.6 * s, 2.5 * s, 1.8 * s, 2.2 * s, 6, 8, cMid);
+    skyCloudMesh.addSphere(cx + 3.1 * s, cy, cz - 0.5 * s, 2.6 * s, 1.9 * s, 2.2 * s, 6, 8, cMid);
+    skyCloudMesh.addSphere(cx - 1.2 * s, cy - 0.4 * s, cz - 1.2 * s, 2.2 * s, 1.5 * s, 2.0 * s, 6, 8, cBot);
+    skyCloudMesh.addSphere(cx + 1.4 * s, cy - 0.3 * s, cz + 1.1 * s, 2.3 * s, 1.5 * s, 2.0 * s, 6, 8, cBot);
   };
   addCloudGroup(-38, 30, -44, 1.35);
   addCloudGroup(32, 33, -40, 1.25);
@@ -5287,9 +5328,16 @@ function buildClockTowerMonument(x, z) {
     [x - pOff, z + pOff], [x + pOff, z + pOff]
   ];
   for (const [px, pz] of pillarPositions) {
-    arenaMesh.addChamferBox(px, 2.1, pz, 1.55, 4.2, 1.55, brickDark, 0.12);
-    arenaMesh.addBox(px, 0.35, pz, 1.72, 0.7, 1.72, stonePlinth);
-    arenaMesh.addBox(px, 4.05, pz, 1.70, 0.35, 1.70, creamTrim);
+    arenaMesh.addChamferBox(px, 2.1, pz, 1.55, 4.2, 1.55, brickDark, 0.16);
+    arenaMesh.addChamferBox(px, 0.35, pz, 1.74, 0.7, 1.74, stonePlinth, 0.14);
+    arenaMesh.addChamferBox(px, 4.05, pz, 1.72, 0.35, 1.72, creamTrim, 0.14);
+    // Warm Glowing Lantern Sconces on Outer Faces
+    const lx = px + Math.sign(px - x) * 0.84;
+    const lz = pz + Math.sign(pz - z) * 0.84;
+    arenaMesh.addChamferBox(lx, 2.85, pz, 0.16, 0.28, 0.22, [0.16, 0.18, 0.20], 0.20);
+    arenaMesh.addSphere(lx + Math.sign(px - x) * 0.04, 2.85, pz, 0.10, 0.10, 0.10, 6, 8, [1.0, 0.82, 0.28]);
+    arenaMesh.addChamferBox(px, 2.85, lz, 0.22, 0.28, 0.16, [0.16, 0.18, 0.20], 0.20);
+    arenaMesh.addSphere(px, 2.85, lz + Math.sign(pz - z) * 0.04, 0.10, 0.10, 0.10, 6, 8, [1.0, 0.82, 0.28]);
   }
   // Central Clock Tower solid collision core & shadow
   arenaMesh.addChamferBox(x, 2.1, z, 3.8, 4.2, 3.8, brickRed, 0.10);
@@ -6692,73 +6740,77 @@ weapons3D.SG2.addChamferBox(0.020, -0.068, -0.35, 0.070, 0.062, 0.070, [1.0, 0.8
 
 weapons3D.SG2.upload();
 
-// 2. MP40 (High Tech SMG - Barrel Shroud, Muzzle Collar, Sights & Folding Stock)
+// 2. MP40 (High Tech SMG - Barrel Shroud, Cooling Collar, Sights, Mag Base & Folding Stock)
 weapons3D.MP40 = new Mesh3D();
-weapons3D.MP40.addCylinder(0.02, 0.03, -0.45, 0.019, 0.021, 0.55, 14, [0.25, 0.25, 0.28], 'z');
-weapons3D.MP40.addCylinder(0.02, 0.03, -0.71, 0.024, 0.022, 0.05, 12, [0.14, 0.14, 0.16], 'z');
-weapons3D.MP40.addChamferBox(0.02, 0.025, -0.10, 0.064, 0.088, 0.36, [0.95, 0.80, 0.15], 0.25);
-weapons3D.MP40.addChamferBox(0.02, 0.074, -0.10, 0.042, 0.016, 0.32, [0.16, 0.16, 0.19], 0.18);
-weapons3D.MP40.addChamferBox(0.02, 0.092, -0.23, 0.018, 0.022, 0.024, [0.95, 0.80, 0.15], 0.12);
-weapons3D.MP40.addChamferBox(0.02, -0.010, -0.10, 0.058, 0.048, 0.34, [0.22, 0.22, 0.25], 0.20);
-weapons3D.MP40.addChamferBox(0.02, -0.15, -0.18, 0.032, 0.26, 0.048, [0.15, 0.15, 0.15], 0.18);
-weapons3D.MP40.addChamferBox(0.02, -0.065, 0.09, 0.044, 0.12, 0.054, [0.30, 0.20, 0.10], 0.25);
-weapons3D.MP40.addCylinder(0.02, 0.010, 0.18, 0.012, 0.012, 0.22, 10, [0.28, 0.30, 0.34], 'z');
-weapons3D.MP40.addChamferBox(0.088, -0.08, 0.08, 0.068, 0.082, 0.105, [0.18, 0.18, 0.20], 0.28);
+weapons3D.MP40.addCylinder(0.02, 0.03, -0.45, 0.019, 0.021, 0.55, 16, [0.25, 0.25, 0.28], 'z');
+weapons3D.MP40.addCylinder(0.02, 0.03, -0.34, 0.025, 0.025, 0.14, 14, [0.16, 0.16, 0.19], 'z');
+weapons3D.MP40.addCylinder(0.02, 0.03, -0.71, 0.024, 0.022, 0.055, 14, [0.14, 0.14, 0.16], 'z');
+weapons3D.MP40.addChamferBox(0.02, 0.025, -0.10, 0.064, 0.088, 0.36, [0.95, 0.80, 0.15], 0.28);
+weapons3D.MP40.addChamferBox(0.02, 0.074, -0.10, 0.042, 0.016, 0.32, [0.16, 0.16, 0.19], 0.22);
+weapons3D.MP40.addChamferBox(0.02, 0.092, -0.23, 0.018, 0.022, 0.024, [0.95, 0.80, 0.15], 0.16);
+weapons3D.MP40.addChamferBox(0.02, -0.010, -0.10, 0.058, 0.048, 0.34, [0.22, 0.22, 0.25], 0.24);
+weapons3D.MP40.addChamferBox(0.02, -0.15, -0.18, 0.032, 0.26, 0.048, [0.15, 0.15, 0.15], 0.22);
+weapons3D.MP40.addChamferBox(0.02, -0.28, -0.18, 0.038, 0.022, 0.056, [0.95, 0.80, 0.15], 0.20); // Gold Mag Baseplate
+weapons3D.MP40.addChamferBox(0.02, -0.065, 0.09, 0.044, 0.12, 0.054, [0.30, 0.20, 0.10], 0.28);
+weapons3D.MP40.addCylinder(0.02, 0.010, 0.18, 0.012, 0.012, 0.22, 12, [0.28, 0.30, 0.34], 'z');
+weapons3D.MP40.addChamferBox(0.02, -0.01, 0.29, 0.030, 0.085, 0.022, [0.16, 0.16, 0.18], 0.25); // Stock Buttpad
+weapons3D.MP40.addChamferBox(0.088, -0.08, 0.08, 0.068, 0.082, 0.105, [0.18, 0.18, 0.20], 0.30);
 weapons3D.MP40.upload();
 
 // 3. UMP (Tactical SMG - Rail, Holo Optic Glass, Angled Foregrip & Stock)
 weapons3D.UMP = new Mesh3D();
-weapons3D.UMP.addCylinder(0.02, 0.03, -0.42, 0.021, 0.023, 0.46, 14, [0.15, 0.15, 0.18], 'z');
-weapons3D.UMP.addCylinder(0.02, 0.03, -0.64, 0.027, 0.024, 0.07, 12, [0.10, 0.10, 0.12], 'z');
-weapons3D.UMP.addChamferBox(0.02, 0.025, -0.10, 0.068, 0.102, 0.38, [0.20, 0.22, 0.25], 0.22);
-weapons3D.UMP.addChamferBox(0.02, 0.082, -0.14, 0.036, 0.016, 0.32, [0.32, 0.36, 0.42], 0.15);
-weapons3D.UMP.addChamferBox(0.02, -0.048, -0.26, 0.036, 0.088, 0.042, [0.16, 0.18, 0.20], 0.18);
-weapons3D.UMP.addChamferBox(0.02, -0.12, -0.15, 0.032, 0.20, 0.058, [0.10, 0.10, 0.10], 0.18);
-weapons3D.UMP.addChamferBox(0.02, 0.102, -0.10, 0.042, 0.042, 0.08, [0.12, 0.14, 0.16], 0.18);
-weapons3D.UMP.addChamferBox(0.02, 0.102, -0.10, 0.024, 0.026, 0.086, [0.0, 0.90, 0.35], 0.10);
-weapons3D.UMP.addChamferBox(0.02, 0.006, 0.18, 0.046, 0.086, 0.22, [0.14, 0.16, 0.20], 0.22);
+weapons3D.UMP.addCylinder(0.02, 0.03, -0.42, 0.021, 0.023, 0.46, 16, [0.15, 0.15, 0.18], 'z');
+weapons3D.UMP.addCylinder(0.02, 0.03, -0.64, 0.028, 0.024, 0.075, 14, [0.10, 0.10, 0.12], 'z');
+weapons3D.UMP.addChamferBox(0.02, 0.025, -0.10, 0.068, 0.102, 0.38, [0.20, 0.22, 0.25], 0.26);
+weapons3D.UMP.addChamferBox(0.02, 0.082, -0.14, 0.036, 0.016, 0.32, [0.32, 0.36, 0.42], 0.18);
+weapons3D.UMP.addChamferBox(0.02, -0.048, -0.26, 0.036, 0.088, 0.042, [0.16, 0.18, 0.20], 0.22);
+weapons3D.UMP.addChamferBox(0.02, -0.12, -0.15, 0.032, 0.20, 0.058, [0.10, 0.10, 0.10], 0.22);
+weapons3D.UMP.addChamferBox(0.02, 0.102, -0.10, 0.044, 0.044, 0.085, [0.12, 0.14, 0.16], 0.22);
+weapons3D.UMP.addChamferBox(0.02, 0.102, -0.10, 0.026, 0.028, 0.090, [0.0, 0.92, 0.40], 0.14);
+weapons3D.UMP.addChamferBox(0.02, 0.006, 0.18, 0.046, 0.086, 0.22, [0.14, 0.16, 0.20], 0.26);
 weapons3D.UMP.upload();
 
 // 4. M4A1-S (Tactical Carbine - Quad Rail, Silencer Collar, Optic & Crane Stock)
 weapons3D.M4A1 = new Mesh3D();
-weapons3D.M4A1.addCylinder(0.02, 0.03, -0.60, 0.018, 0.020, 0.45, 14, [0.20, 0.20, 0.22], 'z');
-weapons3D.M4A1.addCylinder(0.02, 0.03, -0.86, 0.027, 0.027, 0.24, 16, [0.10, 0.10, 0.12], 'z');
-weapons3D.M4A1.addChamferBox(0.02, 0.025, -0.20, 0.068, 0.105, 0.44, [0.25, 0.36, 0.52], 0.22);
-weapons3D.M4A1.addChamferBox(0.02, 0.030, -0.48, 0.062, 0.072, 0.22, [0.18, 0.22, 0.30], 0.18);
-weapons3D.M4A1.addChamferBox(0.02, 0.098, -0.18, 0.040, 0.042, 0.16, [0.16, 0.18, 0.22], 0.18);
-weapons3D.M4A1.addCylinder(0.02, 0.105, -0.18, 0.018, 0.018, 0.17, 12, [0.0, 0.80, 0.95], 'z');
-weapons3D.M4A1.addChamferBox(0.02, -0.055, -0.45, 0.034, 0.075, 0.042, [0.14, 0.16, 0.20], 0.18);
-weapons3D.M4A1.addChamferBox(0.02, -0.12, -0.18, 0.034, 0.20, 0.078, [0.15, 0.15, 0.15], 0.18);
-weapons3D.M4A1.addChamferBox(0.02, 0.012, 0.18, 0.052, 0.092, 0.24, [0.22, 0.30, 0.44], 0.22);
+weapons3D.M4A1.addCylinder(0.02, 0.03, -0.60, 0.018, 0.020, 0.45, 16, [0.20, 0.20, 0.22], 'z');
+weapons3D.M4A1.addCylinder(0.02, 0.03, -0.86, 0.028, 0.028, 0.25, 18, [0.10, 0.10, 0.12], 'z');
+weapons3D.M4A1.addChamferBox(0.02, 0.025, -0.20, 0.068, 0.105, 0.44, [0.25, 0.36, 0.52], 0.26);
+weapons3D.M4A1.addChamferBox(0.02, 0.030, -0.48, 0.062, 0.072, 0.22, [0.18, 0.22, 0.30], 0.22);
+weapons3D.M4A1.addChamferBox(0.02, 0.098, -0.18, 0.042, 0.044, 0.16, [0.16, 0.18, 0.22], 0.22);
+weapons3D.M4A1.addCylinder(0.02, 0.105, -0.18, 0.019, 0.019, 0.175, 14, [0.0, 0.85, 1.0], 'z');
+weapons3D.M4A1.addChamferBox(0.02, -0.055, -0.45, 0.034, 0.075, 0.042, [0.14, 0.16, 0.20], 0.22);
+weapons3D.M4A1.addChamferBox(0.02, -0.12, -0.18, 0.034, 0.20, 0.078, [0.15, 0.15, 0.15], 0.22);
+weapons3D.M4A1.addChamferBox(0.02, 0.012, 0.18, 0.052, 0.092, 0.24, [0.22, 0.30, 0.44], 0.26);
 weapons3D.M4A1.upload();
 
 // 5. AK47 DRAGON (Gas Piston, Slant Muzzle, Front Sight Hood, Gold Trim & Wood Stock)
 weapons3D.AK47 = new Mesh3D();
-weapons3D.AK47.addCylinder(0.02, 0.04, -0.60, 0.018, 0.020, 0.56, 14, [0.20, 0.20, 0.22], 'z');
-weapons3D.AK47.addCylinder(0.02, 0.065, -0.48, 0.014, 0.014, 0.34, 12, [0.28, 0.28, 0.30], 'z');
-weapons3D.AK47.addChamferBox(0.02, 0.062, -0.84, 0.020, 0.042, 0.028, [0.18, 0.18, 0.20], 0.12);
-weapons3D.AK47.addCylinder(0.02, 0.04, -0.90, 0.023, 0.021, 0.06, 12, [0.14, 0.14, 0.16], 'z');
-weapons3D.AK47.addChamferBox(0.02, 0.02, -0.15, 0.068, 0.096, 0.44, [0.25, 0.25, 0.25], 0.22);
-weapons3D.AK47.addChamferBox(0.055, 0.03, -0.15, 0.010, 0.024, 0.34, [0.95, 0.72, 0.14], 0.15);
-weapons3D.AK47.addChamferBox(0.02, 0.018, -0.46, 0.064, 0.064, 0.22, [0.62, 0.28, 0.09], 0.20);
-weapons3D.AK47.addChamferBox(0.02, -0.14, -0.14, 0.034, 0.24, 0.088, [0.78, 0.36, 0.10], 0.22);
-weapons3D.AK47.addChamferBox(0.02, 0.010, 0.16, 0.052, 0.088, 0.22, [0.55, 0.25, 0.08], 0.25);
+weapons3D.AK47.addCylinder(0.02, 0.04, -0.60, 0.018, 0.020, 0.56, 16, [0.20, 0.20, 0.22], 'z');
+weapons3D.AK47.addCylinder(0.02, 0.065, -0.48, 0.014, 0.014, 0.34, 14, [0.28, 0.28, 0.30], 'z');
+weapons3D.AK47.addChamferBox(0.02, 0.062, -0.84, 0.020, 0.042, 0.028, [0.18, 0.18, 0.20], 0.16);
+weapons3D.AK47.addCylinder(0.02, 0.04, -0.90, 0.023, 0.021, 0.065, 14, [0.14, 0.14, 0.16], 'z');
+weapons3D.AK47.addChamferBox(0.02, 0.02, -0.15, 0.068, 0.096, 0.44, [0.25, 0.25, 0.25], 0.26);
+weapons3D.AK47.addChamferBox(0.055, 0.03, -0.15, 0.010, 0.024, 0.34, [0.95, 0.72, 0.14], 0.18);
+weapons3D.AK47.addChamferBox(-0.015, 0.03, -0.15, 0.010, 0.024, 0.34, [0.95, 0.72, 0.14], 0.18);
+weapons3D.AK47.addChamferBox(0.02, 0.018, -0.46, 0.064, 0.064, 0.22, [0.62, 0.28, 0.09], 0.24);
+weapons3D.AK47.addChamferBox(0.02, -0.14, -0.14, 0.034, 0.24, 0.088, [0.78, 0.36, 0.10], 0.26);
+weapons3D.AK47.addChamferBox(0.02, 0.010, 0.16, 0.052, 0.088, 0.22, [0.55, 0.25, 0.08], 0.28);
 weapons3D.AK47.upload();
 
 // 6. AWM SNIPER (Long Fluted Barrel, Muzzle Brake, Turret Scope & Lens, Cheek Pad, Bipod)
 weapons3D.AWM = new Mesh3D();
-weapons3D.AWM.addCylinder(0.02, 0.04, -0.85, 0.020, 0.024, 0.92, 16, [0.18, 0.18, 0.20], 'z');
-weapons3D.AWM.addChamferBox(0.02, 0.04, -1.32, 0.048, 0.044, 0.08, [0.12, 0.12, 0.14], 0.20);
-weapons3D.AWM.addChamferBox(0.02, 0.02, -0.20, 0.076, 0.11, 0.58, [0.24, 0.48, 0.22], 0.22);
-weapons3D.AWM.addChamferBox(0.02, 0.070, -0.20, 0.036, 0.028, 0.26, [0.14, 0.14, 0.16], 0.14);
-weapons3D.AWM.addCylinder(0.02, 0.125, -0.25, 0.026, 0.024, 0.38, 16, [0.10, 0.10, 0.12], 'z');
-weapons3D.AWM.addCylinder(0.02, 0.125, -0.45, 0.034, 0.026, 0.06, 16, [0.08, 0.08, 0.10], 'z');
-weapons3D.AWM.addCylinder(0.02, 0.125, -0.05, 0.024, 0.024, 0.03, 14, [0.0, 0.78, 0.96], 'z');
-weapons3D.AWM.addCylinder(0.02, 0.155, -0.24, 0.015, 0.015, 0.03, 10, [0.22, 0.24, 0.26], 'y');
-weapons3D.AWM.addCylinder(-0.02, 0.015, -0.68, 0.011, 0.011, 0.22, 8, [0.16, 0.18, 0.20], 'z');
-weapons3D.AWM.addCylinder(0.06, 0.015, -0.68, 0.011, 0.011, 0.22, 8, [0.16, 0.18, 0.20], 'z');
-weapons3D.AWM.addChamferBox(0.02, 0.042, 0.20, 0.050, 0.036, 0.14, [0.14, 0.16, 0.14], 0.20);
-weapons3D.AWM.addChamferBox(0.02, -0.03, 0.20, 0.058, 0.105, 0.24, [0.22, 0.42, 0.20], 0.24);
+weapons3D.AWM.addCylinder(0.02, 0.04, -0.85, 0.020, 0.024, 0.92, 18, [0.18, 0.18, 0.20], 'z');
+weapons3D.AWM.addChamferBox(0.02, 0.04, -1.32, 0.050, 0.046, 0.085, [0.12, 0.12, 0.14], 0.24);
+weapons3D.AWM.addChamferBox(0.02, 0.02, -0.20, 0.076, 0.11, 0.58, [0.24, 0.48, 0.22], 0.26);
+weapons3D.AWM.addChamferBox(0.02, 0.070, -0.20, 0.036, 0.028, 0.26, [0.14, 0.14, 0.16], 0.18);
+weapons3D.AWM.addCylinder(0.02, 0.125, -0.25, 0.026, 0.024, 0.38, 18, [0.10, 0.10, 0.12], 'z');
+weapons3D.AWM.addCylinder(0.02, 0.125, -0.45, 0.035, 0.026, 0.065, 18, [0.08, 0.08, 0.10], 'z');
+weapons3D.AWM.addCylinder(0.02, 0.125, -0.05, 0.025, 0.025, 0.032, 16, [0.0, 0.85, 1.0], 'z');
+weapons3D.AWM.addCylinder(0.02, 0.155, -0.24, 0.015, 0.015, 0.03, 12, [0.22, 0.24, 0.26], 'y');
+weapons3D.AWM.addCylinder(-0.02, 0.015, -0.68, 0.011, 0.011, 0.22, 10, [0.16, 0.18, 0.20], 'z');
+weapons3D.AWM.addCylinder(0.06, 0.015, -0.68, 0.011, 0.011, 0.22, 10, [0.16, 0.18, 0.20], 'z');
+weapons3D.AWM.addChamferBox(0.02, 0.042, 0.20, 0.050, 0.036, 0.14, [0.14, 0.16, 0.14], 0.24);
+weapons3D.AWM.addChamferBox(0.02, -0.03, 0.20, 0.058, 0.105, 0.24, [0.22, 0.42, 0.20], 0.28);
 weapons3D.AWM.upload();
 
 // =========================================================================================
@@ -6777,20 +6829,27 @@ const zShirtCol = [0.16, 0.34, 0.21];
 const zBloodCol = [0.76, 0.08, 0.08];
 const zPantsCol = [0.12, 0.19, 0.42];
 
-// --- A. Articulated Torso, Tactical Vest, Neck & Sculpted Head (Centered at zombie origin) ---
-zombieTorsoHeadMesh.addCylinder(0, 1.40, 0, 0.085, 0.10, 0.15, 10, zDarkSkin, 'y');
-zombieTorsoHeadMesh.addChamferBox(0, 1.62, 0, 0.34, 0.35, 0.34, zSkinCol, 0.34);     // Proportional Cranium
-zombieTorsoHeadMesh.addChamferBox(0, 1.48, 0.03, 0.26, 0.12, 0.26, zDarkSkin, 0.28); // Jawline
-zombieTorsoHeadMesh.addChamferBox(0, 1.70, 0.15, 0.30, 0.06, 0.08, zDarkSkin, 0.25); // Heavy Brow
-// Glowing Red Eyes & Mouth
-zombieTorsoHeadMesh.addChamferBox(-0.08, 1.63, 0.17, 0.065, 0.045, 0.03, [1.0, 0.05, 0.05], 0.20);
-zombieTorsoHeadMesh.addChamferBox(0.08, 1.63, 0.17, 0.065, 0.045, 0.03, [1.0, 0.05, 0.05], 0.20);
-zombieTorsoHeadMesh.addChamferBox(0, 1.49, 0.165, 0.14, 0.048, 0.03, [0.45, 0.04, 0.04], 0.20);
-// Athletic Torso & Tactical Vest
-zombieTorsoHeadMesh.addChamferBox(0, 1.18, 0, 0.48, 0.38, 0.28, zShirtCol, 0.28);
-zombieTorsoHeadMesh.addChamferBox(0, 0.92, 0, 0.40, 0.28, 0.24, zShirtCol, 0.26);
-zombieTorsoHeadMesh.addChamferBox(0, 0.74, 0, 0.41, 0.16, 0.25, zPantsCol, 0.24);
-zombieTorsoHeadMesh.addChamferBox(0.03, 1.14, 0.142, 0.20, 0.22, 0.02, zBloodCol, 0.20);
+// --- A. Articulated Torso, Tactical Vest, Neck & Sculpted Skull Head (Centered at zombie origin) ---
+zombieTorsoHeadMesh.addCylinder(0, 1.40, 0, 0.082, 0.098, 0.16, 12, zDarkSkin, 'y');
+zombieTorsoHeadMesh.addChamferBox(0, 1.63, 0, 0.32, 0.34, 0.32, zSkinCol, 0.46);     // Rounded Sculpted Cranium
+zombieTorsoHeadMesh.addSphere(0, 1.68, -0.01, 0.165, 0.165, 0.165, 8, 10, zSkinCol); // Smooth Skull Crown
+zombieTorsoHeadMesh.addChamferBox(0, 1.48, 0.03, 0.24, 0.11, 0.24, zDarkSkin, 0.38); // Gaunt Jawline
+zombieTorsoHeadMesh.addChamferBox(0, 1.70, 0.145, 0.28, 0.055, 0.075, zDarkSkin, 0.30); // Heavy Brow Ridge
+// Sunken Eye Sockets + Glowing Red Pupils + Jagged Mouth
+zombieTorsoHeadMesh.addChamferBox(-0.075, 1.63, 0.158, 0.078, 0.052, 0.025, [0.06, 0.08, 0.06], 0.22);
+zombieTorsoHeadMesh.addChamferBox(0.075, 1.63, 0.158, 0.078, 0.052, 0.025, [0.06, 0.08, 0.06], 0.22);
+zombieTorsoHeadMesh.addSphere(-0.075, 1.63, 0.168, 0.024, 0.024, 0.024, 6, 8, [1.0, 0.08, 0.05]);
+zombieTorsoHeadMesh.addSphere(0.075, 1.63, 0.168, 0.024, 0.024, 0.024, 6, 8, [1.0, 0.08, 0.05]);
+zombieTorsoHeadMesh.addChamferBox(0, 1.49, 0.155, 0.13, 0.045, 0.028, [0.35, 0.03, 0.03], 0.20);
+zombieTorsoHeadMesh.addChamferBox(-0.035, 1.50, 0.166, 0.020, 0.020, 0.015, [0.85, 0.82, 0.72], 0.10);
+zombieTorsoHeadMesh.addChamferBox(0.035, 1.50, 0.166, 0.020, 0.020, 0.015, [0.85, 0.82, 0.72], 0.10);
+// Athletic Torso, Tattered Tactical Vest & Exposed Ribs/Blood
+zombieTorsoHeadMesh.addChamferBox(0, 1.18, 0, 0.48, 0.38, 0.28, zShirtCol, 0.34);
+zombieTorsoHeadMesh.addChamferBox(-0.14, 1.21, 0.01, 0.07, 0.36, 0.30, [0.12, 0.14, 0.16], 0.20); // Vest Strap L
+zombieTorsoHeadMesh.addChamferBox(0.14, 1.21, 0.01, 0.07, 0.36, 0.30, [0.12, 0.14, 0.16], 0.20);  // Vest Strap R
+zombieTorsoHeadMesh.addChamferBox(0, 0.92, 0, 0.40, 0.28, 0.24, zShirtCol, 0.32);
+zombieTorsoHeadMesh.addChamferBox(0, 0.74, 0, 0.41, 0.16, 0.25, zPantsCol, 0.28);
+zombieTorsoHeadMesh.addChamferBox(0.03, 1.14, 0.142, 0.18, 0.20, 0.025, zBloodCol, 0.25);
 zombieTorsoHeadMesh.upload();
 
 // --- B. Articulated Left Arm (Local origin at shoulder pivot [-0.31, 1.26, 0]) ---
@@ -6839,32 +6898,37 @@ const zArmorDark  = [0.22, 0.24, 0.28]; // Dark Iron / Carbon Fiber Trim
 const zVisorCol   = [1.0, 0.55, 0.05];  // Glowing Armored Visor
 const zPlateGold  = [0.85, 0.68, 0.18]; // Heavy Rivets
 
-// 1. Armored Torso, Neck Gorget & Ballistic Helmet
-armoredZombieTorsoHeadMesh.addCylinder(0, 1.40, 0, 0.11, 0.12, 0.16, 10, zArmorDark, 'y');
-armoredZombieTorsoHeadMesh.addChamferBox(0, 1.62, 0, 0.35, 0.35, 0.35, zSkinCol, 0.34);
-// Heavy Ballistic Steel Helmet
-armoredZombieTorsoHeadMesh.addChamferBox(0, 1.70, -0.01, 0.40, 0.35, 0.40, zArmorSteel, 0.26);
-armoredZombieTorsoHeadMesh.addChamferBox(0, 1.77, 0, 0.28, 0.11, 0.34, zArmorDark, 0.22); // Helmet Crest
-armoredZombieTorsoHeadMesh.addChamferBox(0, 1.63, 0.20, 0.28, 0.065, 0.04, zVisorCol, 0.15); // Visor Slit
-armoredZombieTorsoHeadMesh.addChamferBox(0, 1.48, 0.06, 0.30, 0.15, 0.28, zArmorDark, 0.24);  // Jaw Armor
+// 1. Armored Torso, Neck Gorget & Ballistic Juggernaut Helmet
+armoredZombieTorsoHeadMesh.addCylinder(0, 1.40, 0, 0.11, 0.13, 0.16, 12, zArmorDark, 'y');
+armoredZombieTorsoHeadMesh.addChamferBox(0, 1.62, 0, 0.34, 0.34, 0.34, zSkinCol, 0.42);
+// Heavy Ballistic Steel Helmet + Rounded Dome
+armoredZombieTorsoHeadMesh.addChamferBox(0, 1.70, -0.01, 0.40, 0.33, 0.40, zArmorSteel, 0.36);
+armoredZombieTorsoHeadMesh.addSphere(0, 1.76, -0.01, 0.19, 0.19, 0.19, 8, 10, zArmorSteel);
+armoredZombieTorsoHeadMesh.addChamferBox(0, 1.79, 0, 0.24, 0.10, 0.36, zArmorDark, 0.26); // Helmet Crest
+armoredZombieTorsoHeadMesh.addChamferBox(0, 1.63, 0.205, 0.28, 0.062, 0.04, zVisorCol, 0.18); // Glowing Visor Slit
+armoredZombieTorsoHeadMesh.addChamferBox(0, 1.49, 0.07, 0.29, 0.15, 0.28, zArmorDark, 0.30);  // Respirator Jaw Armor
+armoredZombieTorsoHeadMesh.addCylinder(0, 1.48, 0.21, 0.045, 0.045, 0.04, 10, zArmorSteel, 'z'); // Gas Mask Filter
 
 // Heavy Steel Breastplate & Backplate (Armor Tebal)
-armoredZombieTorsoHeadMesh.addChamferBox(0, 1.18, 0.02, 0.54, 0.42, 0.34, zArmorSteel, 0.22);
-armoredZombieTorsoHeadMesh.addChamferBox(0, 1.20, 0.19, 0.28, 0.30, 0.04, zArmorDark, 0.18);
-armoredZombieTorsoHeadMesh.addChamferBox(-0.10, 1.28, 0.21, 0.035, 0.035, 0.02, zPlateGold, 0.1);
-armoredZombieTorsoHeadMesh.addChamferBox(0.10, 1.28, 0.21, 0.035, 0.035, 0.02, zPlateGold, 0.1);
-armoredZombieTorsoHeadMesh.addChamferBox(-0.10, 1.12, 0.21, 0.035, 0.035, 0.02, zPlateGold, 0.1);
-armoredZombieTorsoHeadMesh.addChamferBox(0.10, 1.12, 0.21, 0.035, 0.035, 0.02, zPlateGold, 0.1);
+armoredZombieTorsoHeadMesh.addChamferBox(0, 1.18, 0.02, 0.56, 0.42, 0.35, zArmorSteel, 0.28);
+armoredZombieTorsoHeadMesh.addChamferBox(0, 1.20, 0.195, 0.28, 0.30, 0.045, zArmorDark, 0.22);
+armoredZombieTorsoHeadMesh.addSphere(0, 1.20, 0.215, 0.055, 0.055, 0.03, 8, 8, zVisorCol); // Chest Core Glow
+armoredZombieTorsoHeadMesh.addChamferBox(-0.10, 1.28, 0.215, 0.035, 0.035, 0.02, zPlateGold, 0.15);
+armoredZombieTorsoHeadMesh.addChamferBox(0.10, 1.28, 0.215, 0.035, 0.035, 0.02, zPlateGold, 0.15);
+armoredZombieTorsoHeadMesh.addChamferBox(-0.10, 1.12, 0.215, 0.035, 0.035, 0.02, zPlateGold, 0.15);
+armoredZombieTorsoHeadMesh.addChamferBox(0.10, 1.12, 0.215, 0.035, 0.035, 0.02, zPlateGold, 0.15);
 
 // Abdominal & Waist Armor Plating
-armoredZombieTorsoHeadMesh.addChamferBox(0, 0.93, 0.01, 0.46, 0.28, 0.28, zArmorDark, 0.24);
-armoredZombieTorsoHeadMesh.addChamferBox(0, 0.74, 0, 0.46, 0.18, 0.28, zArmorSteel, 0.22);
+armoredZombieTorsoHeadMesh.addChamferBox(0, 0.93, 0.01, 0.46, 0.28, 0.28, zArmorDark, 0.26);
+armoredZombieTorsoHeadMesh.addChamferBox(0, 0.74, 0, 0.46, 0.18, 0.28, zArmorSteel, 0.24);
 
-// Massive Heavy Shoulder Pauldrons
-armoredZombieTorsoHeadMesh.addChamferBox(-0.33, 1.34, 0, 0.24, 0.18, 0.28, zArmorDark, 0.24);
-armoredZombieTorsoHeadMesh.addChamferBox(0.33, 1.34, 0, 0.24, 0.18, 0.28, zArmorDark, 0.24);
-armoredZombieTorsoHeadMesh.addChamferBox(-0.34, 1.38, 0, 0.20, 0.08, 0.22, zArmorSteel, 0.20);
-armoredZombieTorsoHeadMesh.addChamferBox(0.34, 1.38, 0, 0.20, 0.08, 0.22, zArmorSteel, 0.20);
+// Massive Spiked Heavy Shoulder Pauldrons
+armoredZombieTorsoHeadMesh.addChamferBox(-0.34, 1.34, 0, 0.25, 0.19, 0.29, zArmorDark, 0.30);
+armoredZombieTorsoHeadMesh.addChamferBox(0.34, 1.34, 0, 0.25, 0.19, 0.29, zArmorDark, 0.30);
+armoredZombieTorsoHeadMesh.addChamferBox(-0.35, 1.39, 0, 0.21, 0.09, 0.23, zArmorSteel, 0.24);
+armoredZombieTorsoHeadMesh.addChamferBox(0.35, 1.39, 0, 0.21, 0.09, 0.23, zArmorSteel, 0.24);
+armoredZombieTorsoHeadMesh.addCylinder(-0.38, 1.49, 0, 0.008, 0.042, 0.14, 8, zPlateGold, 'y'); // Shoulder Spike L
+armoredZombieTorsoHeadMesh.addCylinder(0.38, 1.49, 0, 0.008, 0.042, 0.14, 8, zPlateGold, 'y');  // Shoulder Spike R
 armoredZombieTorsoHeadMesh.upload();
 
 // 2. Armored Left Arm (Heavy Steel Gauntlet)
@@ -7302,7 +7366,28 @@ const playerMeshes = {
 };
 
 function initPlayerMeshes() {
-  // 1. Kyy25 (Saitama Hero Suit — Articulated Head + Cape Shoulder Buttons)
+  // Shared Sculpted Head Builder (Smooth rounded cranium, ears, nose, expressive eyes — zero flat cube head)
+  function addSculptedHeadBase(headMesh, skinCol, addEyes = true) {
+    const earCol = [skinCol[0]*0.90, skinCol[1]*0.86, skinCol[2]*0.84];
+    headMesh.addCylinder(0, 0.04, 0, 0.074, 0.088, 0.14, 12, earCol, 'y');
+    headMesh.addChamferBox(0, 0.23, 0, 0.30, 0.31, 0.30, skinCol, 0.56);
+    headMesh.addSphere(0, 0.28, -0.005, 0.152, 0.152, 0.152, 8, 12, skinCol); // Rounded Skull Crown
+    headMesh.addChamferBox(-0.155, 0.23, -0.01, 0.032, 0.075, 0.045, earCol, 0.35); // Ear L
+    headMesh.addChamferBox(0.155, 0.23, -0.01, 0.032, 0.075, 0.045, earCol, 0.35);  // Ear R
+    headMesh.addChamferBox(0, 0.215, 0.152, 0.032, 0.052, 0.032, earCol, 0.32);    // Nose Bridge
+    headMesh.addChamferBox(0, 0.145, 0.142, 0.082, 0.016, 0.018, [0.58, 0.36, 0.32], 0.25); // Mouth Line
+    if (addEyes) {
+      // White sclera + crisp dark pupils + eyebrows
+      headMesh.addChamferBox(-0.068, 0.248, 0.146, 0.058, 0.034, 0.018, [0.97, 0.97, 0.99], 0.20);
+      headMesh.addChamferBox(0.068, 0.248, 0.146, 0.058, 0.034, 0.018, [0.97, 0.97, 0.99], 0.20);
+      headMesh.addChamferBox(-0.068, 0.248, 0.153, 0.028, 0.028, 0.015, [0.09, 0.10, 0.14], 0.25);
+      headMesh.addChamferBox(0.068, 0.248, 0.153, 0.028, 0.028, 0.015, [0.09, 0.10, 0.14], 0.25);
+      headMesh.addChamferBox(-0.068, 0.288, 0.148, 0.068, 0.015, 0.018, [0.22, 0.16, 0.12], 0.12);
+      headMesh.addChamferBox(0.068, 0.288, 0.148, 0.068, 0.015, 0.018, [0.22, 0.16, 0.12], 0.12);
+    }
+  }
+
+  // 1. Kyy25 (Saitama Hero Suit — Sculpted Head, Heroic Cape & Detailed Gloves/Boots)
   {
     const m = playerMeshes.kyy25;
     const skin = [0.96, 0.78, 0.66];
@@ -7313,24 +7398,19 @@ function initPlayerMeshes() {
     const beltDark = [0.12, 0.12, 0.14];
     const gold = [1.0, 0.85, 0.20];
 
-    m.head.addCylinder(0, 0.04, 0, 0.075, 0.088, 0.14, 10, skin, 'y');
-    m.head.addChamferBox(0, 0.24, 0, 0.31, 0.33, 0.31, skin, 0.34);
-    m.head.addChamferBox(-0.07, 0.25, 0.155, 0.052, 0.032, 0.02, [0.10, 0.10, 0.12], 0.12);
-    m.head.addChamferBox(0.07, 0.25, 0.155, 0.052, 0.032, 0.02, [0.10, 0.10, 0.12], 0.12);
-    m.head.addChamferBox(-0.07, 0.295, 0.152, 0.068, 0.015, 0.018, [0.22, 0.16, 0.12], 0.08);
-    m.head.addChamferBox(0.07, 0.295, 0.152, 0.068, 0.015, 0.018, [0.22, 0.16, 0.12], 0.08);
+    addSculptedHeadBase(m.head, skin, true);
     m.head.upload();
 
-    m.torso.addSphere(-0.16, 1.35, -0.02, 0.036, 0.036, 0.036, 8, 8, gold);
-    m.torso.addSphere(0.16, 1.35, -0.02, 0.036, 0.036, 0.036, 8, 8, gold);
-    m.torso.addChamferBox(0, 1.36, -0.04, 0.36, 0.06, 0.24, capeWhite, 0.2);
-    m.torso.addChamferBox(0, 1.05, -0.16, 0.44, 0.58, 0.03, capeWhite, 0.2);
-    m.torso.addChamferBox(0, 1.18, 0, 0.44, 0.36, 0.26, suitYellow, 0.28);
-    m.torso.addChamferBox(0, 1.25, 0.132, 0.03, 0.22, 0.015, [0.85, 0.85, 0.88], 0.1);
-    m.torso.addChamferBox(0, 0.93, 0, 0.38, 0.26, 0.23, suitYellow, 0.24);
-    m.torso.addChamferBox(0, 0.77, 0, 0.39, 0.12, 0.24, beltDark, 0.22);
-    m.torso.addChamferBox(0, 0.77, 0.125, 0.12, 0.09, 0.03, gold, 0.18);
-    m.torso.addChamferBox(0, 0.70, 0, 0.39, 0.12, 0.24, suitYellow, 0.20);
+    m.torso.addSphere(-0.17, 1.35, -0.01, 0.040, 0.040, 0.040, 8, 10, gold);
+    m.torso.addSphere(0.17, 1.35, -0.01, 0.040, 0.040, 0.040, 8, 10, gold);
+    m.torso.addChamferBox(0, 1.36, -0.04, 0.38, 0.065, 0.25, capeWhite, 0.25);
+    m.torso.addChamferBox(0, 1.04, -0.16, 0.46, 0.62, 0.032, capeWhite, 0.25);
+    m.torso.addChamferBox(0, 1.18, 0, 0.45, 0.36, 0.26, suitYellow, 0.34);
+    m.torso.addChamferBox(0, 1.25, 0.132, 0.032, 0.22, 0.016, [0.88, 0.88, 0.92], 0.15);
+    m.torso.addChamferBox(0, 0.93, 0, 0.38, 0.26, 0.23, suitYellow, 0.30);
+    m.torso.addChamferBox(0, 0.77, 0, 0.40, 0.12, 0.24, beltDark, 0.26);
+    m.torso.addChamferBox(0, 0.77, 0.125, 0.13, 0.095, 0.032, gold, 0.22);
+    m.torso.addChamferBox(0, 0.70, 0, 0.39, 0.12, 0.24, suitYellow, 0.24);
     m.torso.upload();
 
     m.leftArm.addChamferBox(0, 0.01, 0.01, 0.15, 0.16, 0.15, suitYellow, 0.28);
@@ -7365,13 +7445,10 @@ function initPlayerMeshes() {
     const darkShorts = [0.12, 0.12, 0.16];
     const whiteSneaker = [0.95, 0.95, 0.98];
 
-    m.head.addCylinder(0, 0.04, 0, 0.072, 0.082, 0.13, 10, skin, 'y');
-    m.head.addChamferBox(0, 0.24, 0, 0.30, 0.32, 0.30, skin, 0.32);
-    m.head.addChamferBox(0, 0.36, 0.02, 0.31, 0.09, 0.30, darkHair, 0.25);
-    m.head.addChamferBox(0, 0.31, 0.02, 0.32, 0.055, 0.32, yellowJacket, 0.2);
-    m.head.addCylinder(0, 0.24, -0.20, 0.055, 0.035, 0.26, 8, darkHair, 'z');
-    m.head.addChamferBox(-0.065, 0.25, 0.15, 0.045, 0.03, 0.02, [0.15, 0.12, 0.12], 0.1);
-    m.head.addChamferBox(0.065, 0.25, 0.15, 0.045, 0.03, 0.02, [0.15, 0.12, 0.12], 0.1);
+    addSculptedHeadBase(m.head, skin, true);
+    m.head.addChamferBox(0, 0.365, 0.01, 0.31, 0.09, 0.31, darkHair, 0.42);
+    m.head.addChamferBox(0, 0.315, 0.015, 0.32, 0.052, 0.32, yellowJacket, 0.32); // Sport Headband
+    m.head.addCylinder(0, 0.25, -0.20, 0.058, 0.030, 0.28, 10, darkHair, 'z');   // Flowing Ponytail
     m.head.upload();
 
     m.torso.addChamferBox(0, 1.18, 0, 0.40, 0.34, 0.24, yellowJacket, 0.26);
@@ -7415,13 +7492,13 @@ function initPlayerMeshes() {
     const goldTrim = [1.0, 0.82, 0.18];
     const cyanGlow = [0.0, 0.90, 1.0];
 
-    m.head.addCylinder(0, 0.04, 0, 0.08, 0.09, 0.14, 10, skin, 'y');
-    m.head.addChamferBox(0, 0.24, 0, 0.32, 0.34, 0.32, skin, 0.32);
-    m.head.addChamferBox(0, 0.38, 0.02, 0.31, 0.12, 0.32, [0.08, 0.08, 0.08], 0.25);
-    m.head.addChamferBox(0, 0.25, 0.17, 0.24, 0.065, 0.03, cyanGlow, 0.15);
-    m.head.addChamferBox(-0.17, 0.24, 0.0, 0.04, 0.11, 0.11, cyanGlow, 0.18);
-    m.head.addChamferBox(0.17, 0.24, 0.0, 0.04, 0.11, 0.11, cyanGlow, 0.18);
-    m.head.addChamferBox(0, 0.10, 0.06, 0.24, 0.10, 0.24, [0.12, 0.10, 0.10], 0.2);
+    addSculptedHeadBase(m.head, skin, false);
+    m.head.addChamferBox(0, 0.38, 0.01, 0.31, 0.11, 0.31, [0.08, 0.08, 0.10], 0.42); // Styled Hair
+    m.head.addChamferBox(0, 0.25, 0.165, 0.25, 0.068, 0.032, cyanGlow, 0.22);       // Glowing DJ Visor
+    m.head.addChamferBox(0, 0.38, 0.0, 0.34, 0.04, 0.06, [0.18, 0.18, 0.22], 0.20); // Headphone Band
+    m.head.addCylinder(-0.175, 0.24, 0.0, 0.06, 0.06, 0.045, 12, cyanGlow, 'x');    // DJ Earcup L
+    m.head.addCylinder(0.175, 0.24, 0.0, 0.06, 0.06, 0.045, 12, cyanGlow, 'x');     // DJ Earcup R
+    m.head.addChamferBox(0, 0.11, 0.06, 0.23, 0.08, 0.22, [0.12, 0.10, 0.10], 0.28);
     m.head.upload();
 
     m.torso.addChamferBox(0, 1.18, 0, 0.46, 0.38, 0.27, coatBlack, 0.26);
@@ -7466,18 +7543,19 @@ function initPlayerMeshes() {
     const crimson = [0.85, 0.14, 0.14];
     const gold = [0.90, 0.75, 0.20];
 
-    m.head.addCylinder(0, 0.04, 0, 0.08, 0.09, 0.14, 10, skin, 'y');
-    m.head.addChamferBox(0, 0.24, 0, 0.32, 0.34, 0.32, skin, 0.32);
-    m.head.addCylinder(0, 0.40, -0.06, 0.05, 0.03, 0.20, 8, [0.1, 0.08, 0.1], 'y');
-    m.head.addChamferBox(0, 0.36, 0, 0.32, 0.08, 0.32, [0.1, 0.08, 0.1], 0.22);
-    m.head.addChamferBox(0.06, 0.24, 0.16, 0.02, 0.08, 0.02, [0.75, 0.2, 0.2], 0.1);
-    m.head.addChamferBox(-0.07, 0.25, 0.16, 0.045, 0.03, 0.02, [0.12, 0.12, 0.14], 0.1);
+    addSculptedHeadBase(m.head, skin, true);
+    m.head.addCylinder(0, 0.41, -0.05, 0.055, 0.035, 0.18, 10, [0.10, 0.08, 0.10], 'y'); // Samurai Topknot
+    m.head.addChamferBox(0, 0.365, 0, 0.32, 0.085, 0.32, [0.10, 0.08, 0.10], 0.38);
+    m.head.addChamferBox(0, 0.32, 0.01, 0.325, 0.042, 0.325, crimson, 0.25); // Bushido Headband
+    m.head.addChamferBox(0.065, 0.24, 0.156, 0.016, 0.075, 0.018, [0.80, 0.18, 0.18], 0.12); // Scar
     m.head.upload();
 
-    m.torso.addChamferBox(0, 1.18, 0, 0.45, 0.36, 0.26, indigo, 0.26);
-    m.torso.addChamferBox(0, 0.88, 0.01, 0.42, 0.14, 0.25, crimson, 0.2);
-    m.torso.addCylinder(0.12, 1.15, -0.18, 0.028, 0.028, 0.72, 8, [0.15, 0.15, 0.18], 'y');
-    m.torso.addCylinder(0.12, 1.54, -0.18, 0.045, 0.045, 0.015, 8, gold, 'y');
+    m.torso.addChamferBox(0, 1.18, 0, 0.45, 0.36, 0.26, indigo, 0.32);
+    m.torso.addChamferBox(-0.26, 1.32, 0, 0.12, 0.06, 0.24, gold, 0.22); // Samurai Sode Shoulder L
+    m.torso.addChamferBox(0.26, 1.32, 0, 0.12, 0.06, 0.24, gold, 0.22);  // Samurai Sode Shoulder R
+    m.torso.addChamferBox(0, 0.88, 0.01, 0.42, 0.14, 0.25, crimson, 0.25);
+    m.torso.addCylinder(0.12, 1.15, -0.18, 0.028, 0.028, 0.72, 10, [0.15, 0.15, 0.18], 'y');
+    m.torso.addCylinder(0.12, 1.54, -0.18, 0.048, 0.048, 0.018, 10, gold, 'y');
     m.torso.upload();
 
     m.leftArm.addChamferBox(0, 0.01, 0.01, 0.15, 0.16, 0.15, indigo, 0.28);
@@ -7509,12 +7587,9 @@ function initPlayerMeshes() {
     const cyberSilver = [0.65, 0.70, 0.78];
     const cyanGlow = [0.0, 0.95, 1.0];
 
-    m.head.addCylinder(0, 0.04, 0, 0.08, 0.09, 0.14, 10, skin, 'y');
-    m.head.addChamferBox(0, 0.24, 0, 0.32, 0.34, 0.32, skin, 0.32);
-    m.head.addChamferBox(0, 0.36, 0, 0.32, 0.08, 0.32, [0.22, 0.22, 0.26], 0.22);
-    m.head.addChamferBox(-0.07, 0.25, 0.16, 0.05, 0.03, 0.02, [0.12, 0.12, 0.16], 0.1);
-    m.head.addChamferBox(0.07, 0.25, 0.16, 0.05, 0.03, 0.02, [0.12, 0.12, 0.16], 0.1);
-    m.head.addChamferBox(-0.12, 0.25, 0.155, 0.05, 0.05, 0.04, cyanGlow, 0.15);
+    addSculptedHeadBase(m.head, skin, true);
+    m.head.addChamferBox(0, 0.365, 0, 0.32, 0.085, 0.32, [0.22, 0.22, 0.26], 0.40);
+    m.head.addChamferBox(-0.125, 0.25, 0.155, 0.055, 0.052, 0.04, cyanGlow, 0.22); // Cyber Scouter Lens
     m.head.upload();
 
     m.torso.addChamferBox(0, 1.18, 0.02, 0.48, 0.38, 0.28, cyberNavy, 0.24);
